@@ -4,6 +4,8 @@ from deep_translator import GoogleTranslator
 from gtts import gTTS
 import os
 import tempfile
+import io
+from pydub import AudioSegment
 
 # 1. Custom Page Styling & Configurations
 st.set_page_config(
@@ -81,14 +83,18 @@ if input_mode == "🎙️ Voice Input":
     
     if audio_file is not None:
         with st.spinner("🎙️ Transcribing local dialect..."):
-            # Save the recorded raw file locally as temporary audio
-            with tempfile.NamedTemporaryFile(delete=False, suffix=".wav") as temp_audio:
-                temp_audio.write(audio_file.read())
-                temp_audio_path = temp_audio.name
-            
-            # Run local speech-to-text algorithm via Google free-tier engine
-            recognizer = sr.Recognizer()
             try:
+                # Read the browser audio bytes and use pydub to handle layout mismatch
+                audio_bytes = audio_file.read()
+                audio_segment = AudioSegment.from_file(io.BytesIO(audio_bytes))
+                
+                # Export to an absolute PCM WAV file format
+                with tempfile.NamedTemporaryFile(delete=False, suffix=".wav") as temp_audio:
+                    audio_segment.export(temp_audio.name, format="wav")
+                    temp_audio_path = temp_audio.name
+                
+                # Run local speech-to-text algorithm via Google free-tier engine
+                recognizer = sr.Recognizer()
                 with sr.AudioFile(temp_audio_path) as source:
                     audio_data = recognizer.record(source)
                 
@@ -104,4 +110,53 @@ if input_mode == "🎙️ Voice Input":
             except sr.RequestError as e:
                 st.error("🌍 Connection error to free transcription database. Please check your internet connection.")
             except Exception as e:
-                st.error("💡 File format conver
+                st.error(f"💡 Audio processing error: {e}")
+                
+            finally:
+                # Clean up temporary file safely if created
+                if 'temp_audio_path' in locals() and os.path.exists(temp_audio_path):
+                    os.remove(temp_audio_path)
+
+else:
+    # Manual Text Input Layout
+    text_to_translate = st.text_area(f"Type your text in {source_lang_name}:", placeholder="Enter text here...")
+
+# --- 5. Processing Translation & Text-to-Speech Output ---
+if text_to_translate.strip():
+    st.markdown("---")
+    
+    # Display Captured Source Text
+    st.markdown(f"### 📥 Original Text ({source_lang_name}):")
+    st.info(text_to_translate)
+    
+    with st.spinner("⏳ Translating text..."):
+        try:
+            # Execute Translation
+            translated_text = GoogleTranslator(
+                source=source_lang["code_trans"], 
+                target=target_lang["code_trans"]
+            ).translate(text_to_translate)
+            
+            # Display Translated Text in a Styled Card Container
+            st.markdown(f"### 📤 Translated Text ({target_lang_name}):")
+            st.markdown(f"<div class='custom-card'><h4>{translated_text}</h4></div>", unsafe_allow_html=True)
+            
+            # Generate Text-To-Speech Audio Output via gTTS
+            with st.spinner("🔊 Generating spoken audio..."):
+                tts = gTTS(text=translated_text, lang=target_lang["code_tts"], slow=False)
+                
+                with tempfile.NamedTemporaryFile(delete=False, suffix=".mp3") as temp_tts:
+                    tts.save(temp_tts.name)
+                    temp_tts_path = temp_tts.name
+                
+                # Play back generated audio natively inside Streamlit app layout
+                with open(temp_tts_path, "rb") as f:
+                    audio_output_bytes = f.read()
+                st.audio(audio_output_bytes, format="audio/mp3")
+                
+                # Clean up TTS temp file
+                if os.path.exists(temp_tts_path):
+                    os.remove(temp_tts_path)
+                    
+        except Exception as e:
+            st.error(f"⚠️ Translation or Audio Playback encountered an issue: {e}")
